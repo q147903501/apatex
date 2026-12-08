@@ -5,6 +5,11 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+env:
+  # 原项目 2024-10 创建，先用 3.24.x 兼容性较好；
+  # 如果报 Dart SDK / AGP 版本错误，按日志提示改这里
+  FLUTTER_VERSION: '3.24.5'
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -13,30 +18,69 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # 坑1：版本不匹配时，先看项目里锁的配置
+      - name: Show project config
+        run: |
+          echo "===== pubspec.yaml ====="
+          cat pubspec.yaml || true
+          echo "===== pubspec.lock (sdk 部分) ====="
+          grep -A5 -i "sdks:" pubspec.lock || true
+          echo "===== android/app/build.gradle ====="
+          cat android/app/build.gradle || true
+          echo "===== android/app/build.gradle.kts ====="
+          cat android/app/build.gradle.kts || true
+          echo "===== android/build.gradle ====="
+          cat android/build.gradle || true
+          echo "===== android/build.gradle.kts ====="
+          cat android/build.gradle.kts || true
+          echo "===== ANDROID_HOME ====="
+          echo "$ANDROID_HOME"
+
+      # 坑2：Java 版本，AGP 8.x 建议 17
       - name: Set up Java
         uses: actions/setup-java@v4
         with:
           distribution: 'zulu'
           java-version: '17'
 
+      # 坑3：固定 Flutter 版本，避免 stable 漂移导致构建失败
       - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: 'stable'
           cache: true
 
       - name: Flutter version
         run: flutter --version
 
+      # 坑4：Android licenses 未接受会导致 build 失败
+      - name: Accept Android licenses
+        run: yes | flutter doctor --android-licenses || true
+
+      - name: Flutter doctor
+        run: flutter doctor -v
+
       - name: Get dependencies
         run: flutter pub get
+
+      # 坑5：clone 后 gradlew 可能没有执行权限
+      - name: Ensure gradlew executable
+        run: chmod +x android/gradlew || true
 
       - name: Build APK
         run: flutter build apk --release
 
+      # 坑6：产物路径/文件名可能不是 app-release.apk，先列出来
+      - name: Show build outputs
+        if: always()
+        run: ls -lhR build/app/outputs/flutter-apk/ || true
+
+      # 坑7：用通配符上传，避免路径写死导致 if-no-files-found
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: apatex-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
+          path: build/app/outputs/flutter-apk/*.apk
           if-no-files-found: error
+          retention-days: 30
