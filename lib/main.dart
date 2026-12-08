@@ -127,6 +127,7 @@ class _MyHomePageState extends State<MyHomePage> {
     }
   }
 
+  // 改为：选目录 + 列出真实文件，避免 FilePicker 复制到缓存
   Future<void> _pickFile() async {
     setState(() {
       _selectedFileName = '加载文件中 ...';
@@ -134,22 +135,68 @@ class _MyHomePageState extends State<MyHomePage> {
       _revealResult = '';
     });
 
-    final FilePickerResult? result =
-        await FilePicker.platform.pickFiles(allowMultiple: false);
-
-    if (result != null) {
-      setState(() {
-        _selectedFileName = result.files.single.name;
-        _selectedFilePath = result.files.single.path ?? '';
-      });
-      setState(() {
-        _revealResult = '就绪';
-      });
-    } else {
+    // 只选目录，不复制文件内容
+    final String? dirPath = await FilePicker.platform.getDirectoryPath();
+    if (dirPath == null) {
       setState(() {
         _selectedFileName = '选择文件';
       });
+      return;
     }
+
+    final Directory dir = Directory(dirPath);
+    final List<File> files = <File>[];
+
+    try {
+      await for (final FileSystemEntity entity
+          in dir.list(followLinks: false)) {
+        if (entity is File) {
+          files.add(entity);
+        }
+      }
+    } catch (e) {
+      setState(() {
+        _selectedFileName = '读取目录失败: $e';
+      });
+      return;
+    }
+
+    files.sort((File a, File b) => a.path.compareTo(b.path));
+
+    if (files.isEmpty) {
+      setState(() {
+        _selectedFileName = '该目录没有文件';
+      });
+      return;
+    }
+
+    final File? picked = await showDialog<File>(
+      context: context,
+      builder: (BuildContext context) {
+        return SimpleDialog(
+          title: const Text('选择要还原的文件'),
+          children: files.map((File f) {
+            return SimpleDialogOption(
+              onPressed: () => Navigator.of(context).pop(f),
+              child: Text(f.path.split('/').last),
+            );
+          }).toList(),
+        );
+      },
+    );
+
+    if (picked == null) {
+      setState(() {
+        _selectedFileName = '选择文件';
+      });
+      return;
+    }
+
+    setState(() {
+      _selectedFileName = picked.path.split('/').last;
+      _selectedFilePath = picked.path; // 真实路径，不是 cache 副本
+      _revealResult = '就绪';
+    });
   }
 
   int maskLengthIndicatorLength = 4;
